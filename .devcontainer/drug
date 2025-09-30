@@ -1,0 +1,125 @@
+import sqlite3
+import pandas as pd
+import streamlit as st
+import datetime
+
+DB_FILE = "drugs_web.db"
+
+# ---------------- DB Functions ----------------
+def init_db():
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    c.execute("""
+    CREATE TABLE IF NOT EXISTS drugs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT,
+        batch TEXT,
+        expiry TEXT,
+        dosage TEXT,
+        form TEXT,
+        manufacturer TEXT,
+        notes TEXT
+    )""")
+    conn.commit()
+    conn.close()
+
+def add_drug(name,batch,expiry,dosage,form,manufacturer,notes):
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    c.execute("""INSERT INTO drugs
+        (name,batch,expiry,dosage,form,manufacturer,notes)
+        VALUES (?,?,?,?,?,?,?)""",
+        (name,batch,expiry,dosage,form,manufacturer,notes))
+    conn.commit()
+    conn.close()
+
+def get_all_drugs():
+    conn = sqlite3.connect(DB_FILE)
+    df = pd.read_sql("SELECT * FROM drugs", conn)
+    conn.close()
+    return df
+
+def get_drug(drug_id):
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    c.execute("SELECT * FROM drugs WHERE id=?",(drug_id,))
+    row = c.fetchone()
+    conn.close()
+    return row
+
+# ---------------- Streamlit UI ----------------
+st.set_page_config(page_title="Drug Label System", layout="wide")
+st.title("🩺 Drug Label Management System")
+
+init_db()
+
+menu = st.sidebar.radio("Menu", ["Add Drug", "View Drugs", "Generate Label", "Export CSV"])
+
+if menu == "Add Drug":
+    st.header("➕ Add a new drug")
+    with st.form("add_form"):
+        name = st.text_input("Drug name")
+        batch = st.text_input("Batch code")
+        expiry = st.date_input("Expiry date")
+        dosage = st.text_input("Dosage")
+        form = st.text_input("Form (tablet, capsule, syrup...)")
+        manufacturer = st.text_input("Manufacturer")
+        notes = st.text_area("Notes")
+        submitted = st.form_submit_button("Save")
+        if submitted:
+            add_drug(name,batch,str(expiry),dosage,form,manufacturer,notes)
+            st.success(f"Drug {name} added.")
+
+elif menu == "View Drugs":
+    st.header("📋 Drug list")
+    df = get_all_drugs()
+    if not df.empty:
+        today = datetime.date.today()
+
+        def highlight_expiry(val):
+            try:
+                exp_date = datetime.date.fromisoformat(val)
+                if exp_date < today:
+                    return "background-color: #ff9999"   # đỏ nhạt = hết hạn
+                elif (exp_date - today).days <= 30:
+                    return "background-color: #ffe599"   # vàng cam = sắp hết hạn
+                else:
+                    return ""
+            except:
+                return ""
+
+        styled = df.style.applymap(highlight_expiry, subset=["expiry"])
+        st.dataframe(styled, use_container_width=True)
+    else:
+        st.info("No drugs found.")
+
+elif menu == "Generate Label":
+    st.header("🏷 Generate Drug Label")
+    df = get_all_drugs()
+    if df.empty:
+        st.info("No drugs found.")
+    else:
+        ids = df["id"].tolist()
+        drug_id = st.selectbox("Select Drug ID", ids)
+        row = get_drug(drug_id)
+        if row:
+            keys = ["ID","Name","Batch","Expiry","Dosage","Form","Manufacturer","Notes"]
+            data = dict(zip(keys,row))
+            st.subheader("Drug Label")
+            st.json(data)
+
+elif menu == "Export CSV":
+    st.header("💾 Export database to CSV")
+    df = get_all_drugs()
+    if not df.empty:
+        csv = df.to_csv(index=False).encode("utf-8")
+        st.download_button(
+            label="Download CSV",
+            data=csv,
+            file_name="drugs_export.csv",
+            mime="text/csv",
+        )
+    else:
+        st.info("No drugs to export.")
+
+              
